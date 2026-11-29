@@ -22,17 +22,26 @@ La mensajería se versiona y se levanta aparte del backend:
 | [ClassFlowRabbitMQ](https://github.com/Ereneus/ClassFlowRabbitMQ) | Cluster RabbitMQ de 2 nodos |
 | [ClassFlowFront](https://github.com/Ereneus/ClassFlowFront) | Frontend React/Vite |
 
-Los tres stacks de Docker Compose comparten la red externa `classflow-back-net`. Los microservicios llegan a los brokers por nombre (`kafka-1..3:29092`, `rabbitmq-1..2:5672`).
+Cada stack corre en su propia instancia EC2 dentro de la misma VPC:
+
+| Instancia | Repositorio | Puertos que usa el backend |
+|---|---|---|
+| `classflow-back` | este repositorio | — |
+| `classflow-kafka` | ClassFlowKafka | `9092`, `9093`, `9094` (un broker cada uno) |
+| `classflow-rabbitmq` | ClassFlowRabbitMQ | `5672` (`rabbitmq-1`), `5673` (`rabbitmq-2`) |
+
+Los microservicios llegan a los brokers por la **IP privada** de cada instancia, definida en `.env` con `KAFKA_BOOTSTRAP_SERVERS` y `RABBITMQ_HOST`. Los Security Groups de Kafka y RabbitMQ solo aceptan esos puertos desde el Security Group del backend.
 
 Ejecución
 ---------
 Orden recomendado. Los microservicios reintentan la conexión a Kafka y RabbitMQ, así que no es obligatorio.
 
 ```bash
-docker network create classflow-back-net          # una vez por host
-# 1) en ClassFlowKafka:     docker compose up -d
-# 2) en ClassFlowRabbitMQ:  docker compose up -d
-# 3) aquí (completar .env a partir de .env.example; RABBITMQ_USER/PASSWORD iguales a ClassFlowRabbitMQ):
+# 1) instancia classflow-kafka,    en ClassFlowKafka:    docker compose up -d
+# 2) instancia classflow-rabbitmq, en ClassFlowRabbitMQ: docker compose up -d
+# 3) instancia classflow-back, aquí. Completar .env a partir de .env.example:
+#    KAFKA_BOOTSTRAP_SERVERS, RABBITMQ_HOST y RABBITMQ_USER/PASSWORD (iguales a ClassFlowRabbitMQ)
+docker network create classflow-back-net          # una vez en la instancia
 docker compose up -d --build
 ```
 
@@ -246,7 +255,7 @@ ms-assistance ─AttendanceEvent► classflow.assistance.attendance ─┴─►
 ms-kafka-admin ──AdminClient──► tópicos, configuraciones, particiones y consumer groups
 ```
 
-**Infraestructura:** el cluster (3 Zookeeper, 3 brokers, `kafka-init` con el script de tópicos y Kafka UI) está en el repositorio [ClassFlowKafka](https://github.com/Ereneus/ClassFlowKafka). Su README explica el rol de cada nodo, los listeners, la creación de tópicos y los comandos de supervisión. Los microservicios se conectan con `KAFKA_BOOTSTRAP_SERVERS` (por defecto `kafka-1:29092,kafka-2:29092,kafka-3:29092`).
+**Infraestructura:** el cluster (3 Zookeeper, 3 brokers, `kafka-init` con el script de tópicos y Kafka UI) está en el repositorio [ClassFlowKafka](https://github.com/Ereneus/ClassFlowKafka). Su README explica el rol de cada nodo, los listeners, la creación de tópicos y los comandos de supervisión. Los microservicios se conectan con `KAFKA_BOOTSTRAP_SERVERS` (`<IP privada de classflow-kafka>:9092,:9093,:9094`).
 
 **Tópicos** (todos con 3 particiones, RF 3 y `min.insync.replicas=2`; los parámetros están en `kafka/create-topics.sh` de ClassFlowKafka):
 

@@ -9,7 +9,7 @@
 
 ## 1. Resumen ejecutivo
 
-ClassFlow procesa en streaming los eventos de notas y asistencia con Apache Kafka. La plataforma corre en AWS EC2 con 3 nodos Zookeeper, 3 brokers y Kafka UI, levantados con Docker Compose.
+ClassFlow procesa en streaming los eventos de notas y asistencia con Apache Kafka. La plataforma corre en AWS EC2 con 3 nodos Zookeeper, 3 brokers y Kafka UI, levantados con Docker Compose en una instancia dedicada. RabbitMQ y el backend corren cada uno en su propia instancia de la misma VPC.
 
 - **Productores:** `ms-academic` y `ms-assistance` publican un evento por cada nota o asistencia registrada, con clave y JSON, sin bloquear la respuesta al usuario.
 - **Consumidores:** dos consumer groups independientes leen los mismos eventos: `classflow-notification` avisa al estudiante y `classflow-analytics` calcula indicadores en tiempo real.
@@ -45,18 +45,24 @@ flowchart LR
     Front -- login --> Entra
     Front -- Bearer JWT --> GW
 
-    subgraph Back[EC2 classflow-back · red classflow-back-net]
+    subgraph Back[EC2 classflow-back · ClassFlowBack]
         Acad[ms-academic<br/>publica GradeEvent]
         Asis[ms-assistance<br/>publica AttendanceEvent]
-        subgraph Kafka[Kafka · 3 Zookeeper · 3 brokers]
-            TG[(classflow.academic.grades)]
-            TA[(classflow.assistance.attendance)]
-        end
         Noti[ms-notification<br/>grupo classflow-notification]
         Ana[ms-analytics<br/>grupo classflow-analytics]
         Msg[ms-message]
-        Rabbit[(RabbitMQ · 2 nodos<br/>cola + DLQ sin cambios)]
         NotiR[ms-notification<br/>listener con ACK manual]
+    end
+
+    subgraph KafkaEC2[EC2 classflow-kafka · ClassFlowKafka · :9092-9094]
+        subgraph Kafka[Kafka · 3 Zookeeper · 3 brokers · Kafka UI]
+            TG[(classflow.academic.grades)]
+            TA[(classflow.assistance.attendance)]
+        end
+    end
+
+    subgraph RabbitEC2[EC2 classflow-rabbitmq · ClassFlowRabbitMQ · :5672-5673]
+        Rabbit[(RabbitMQ · 2 nodos<br/>cola + DLQ sin cambios)]
     end
 
     GW --> Acad
@@ -159,10 +165,23 @@ Colas, exchanges y DLQ de la EP2 sin cambios; `ms-message` mantiene `/api/rabbit
 
 | Instancia | Tipo | Contenido |
 | --- | --- | --- |
-| `classflow-back` | t3.large (8 GiB + 4 GiB swap) | Kafka (8 contenedores), RabbitMQ (2), backend (17), Caddy HTTPS |
+| `classflow-kafka` | t3.large | ClassFlowKafka: 3 Zookeeper, 3 brokers, `kafka-init` y Kafka UI |
+| `classflow-rabbitmq` | t3.small | ClassFlowRabbitMQ: cluster de 2 nodos |
+| `classflow-back` | t3.large | Backend (17 contenedores) y Caddy HTTPS |
 | `classflow-front` | t3.medium | Frontend React (Nginx), Caddy HTTPS |
 
-Orden de arranque: `docker network create classflow-back-net` → ClassFlowKafka → ClassFlowRabbitMQ → ClassFlowBack → frontend.
+Las cuatro instancias están en la misma VPC. El backend llega a los brokers por la IP privada de cada instancia: `KAFKA_BOOTSTRAP_SERVERS=<IP Kafka>:9092,:9093,:9094` (listener `EXTERNAL`, anunciado con `KAFKA_EXTERNAL_HOST`) y `RABBITMQ_HOST=<IP RabbitMQ>` (`rabbitmq-1` en `:5672`, `rabbitmq-2` en `:5673`). Zookeeper, el listener `INTERNAL` y el tráfico Erlang entre los nodos de RabbitMQ quedan dentro de la red Docker de cada instancia.
+
+| Security Group | Puertos abiertos | Origen |
+| --- | --- | --- |
+| `classflow-kafka-sg` | `9092-9094` | Security Group del backend |
+| `classflow-kafka-sg` | `8090` (Kafka UI), `22` | IP del administrador |
+| `classflow-rabbitmq-sg` | `5672-5673` | Security Group del backend |
+| `classflow-rabbitmq-sg` | `15672-15673` (paneles), `22` | IP del administrador |
+
+Separar la mensajería evita que Kafka, RabbitMQ y los microservicios compitan por la memoria de una sola máquina, y permite reiniciar o escalar cada stack sin afectar a los otros. Las colas, exchanges y DLQ de RabbitMQ no cambian: solo cambia dónde corre el cluster.
+
+Orden de arranque: ClassFlowKafka → ClassFlowRabbitMQ → ClassFlowBack (`docker network create classflow-back-net` una vez en su instancia) → frontend.
 
 ## 10. Pruebas y resultados
 
@@ -183,10 +202,10 @@ Orden de arranque: `docker network create classflow-back-net` → ClassFlowKafka
 | Limitación | Mejora propuesta |
 | --- | --- |
 | `ms-analytics` guarda estado en memoria | Persistir en PostgreSQL/Redis o Kafka Streams |
-| Todo el backend en un t3.large | Separar la mensajería o usar Amazon MSK / Amazon MQ |
+| Cada clúster vive en una sola instancia: si cae la máquina, caen todos sus nodos | Repartir los nodos en instancias de distintas zonas o usar Amazon MSK / Amazon MQ |
 | Zookeeper | Migrar a KRaft |
 | Colas clásicas en RabbitMQ | Quorum queues (no aplicado: la guía pide no modificar la EP2) |
-| Kafka sin TLS ni autenticación | SASL/SCRAM y TLS si se expone fuera de la instancia |
+| Kafka sin TLS ni autenticación (el acceso entre instancias se limita con Security Groups) | SASL/SCRAM y TLS en el tráfico entre instancias |
 | Refresco por consulta periódica | Server-Sent Events o WebSocket |
 
 ## 12. Conclusiones
