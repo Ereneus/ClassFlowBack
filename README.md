@@ -60,21 +60,25 @@ Arquitectura y servicios
 - [ms-message](ms-message/README.md) (puerto 8084): Mensajes y anuncios.
 - [ms-notification](ms-notification/README.md) (puerto 8085): Envío de emails/alertas.
 - [bff](bff/README.md) (puerto 8086): Backend-for-Frontend con endpoints agregados (dashboard).
+- `ms-analytics` (puerto 8087): Consumidor Kafka; indicadores de notas y asistencia en `/api/analytics`.
+- `ms-kafka-admin` (puerto 8088): Administración de tópicos y consumer groups en `/api/kafka` (solo administradores).
 
 Estructura de Carpetas
 ---------------------
 ```
-ClassFlow-Back/
-├── .env                               # Variables de entorno (JWT, API keys, etc.)
+ClassFlowBack/
+├── .env                               # Variables de entorno (no versionado; copiar de .env.example)
 ├── docker-compose.yml                 # Orquestación de servicios y bases de datos
 ├── README.md                          # Este archivo
+├── docs/                              # API-MANAGER-AWS.md, ENTRA-AWS-HANDOFF.md, INFORME-EP3.md
+├── scripts/aws-api-gateway.ps1        # Crea/actualiza el API Manager en AWS
 │
 ├── api-gateway/                       # Spring Cloud Gateway (puerto 8080)
 │   ├── pom.xml, Dockerfile, mvnw
 │   └── src/main/java/com/ohiggins/classflow/gateway/
 │       ├── GatewayServiceApplication.java
 │       ├── config/                    # CorsConfig, SwaggerConfig
-│       ├── security/                  # SecurityConfig (filtro JWT)
+│       ├── security/                  # SecurityConfig (local), EntraSecurityConfig (JWT de Entra)
 │       └── exception/                 # GlobalExceptionHandler, ErrorResponse
 │
 ├── bff/                               # Backend-for-Frontend (puerto 8086)
@@ -92,15 +96,15 @@ ClassFlow-Back/
 │   ├── pom.xml, Dockerfile, mvnw
 │   └── src/main/java/com/ohiggins/classflow/auth/
 │       ├── AuthServiceApplication.java
-│       ├── controller/                # AuthController (login, register, validate...)
-│       ├── service/                   # AuthService, UserService, PasswordResetService
-│       ├── repository/                # UserRepository
-│       ├── entity/                    # User, Role
+│       ├── controller/                # AuthController (local), EntraAuthController (/me, /validate)
+│       ├── service/                   # AuthService, UserService, PasswordResetService, ExternalIdentityService
+│       ├── repository/                # UserRepository, UserIdentityRepository, PasswordResetTokenRepository
+│       ├── entity/                    # User, Role, UserIdentity, PasswordResetToken
 │       ├── dto/                       # LoginRequestDTO, LoginResponseDTO, etc.
-│       ├── security/                  # JwtTokenProvider, SecurityConfig
+│       ├── security/                  # JwtTokenProvider, SecurityConfig, EntraSecurityConfig
 │       ├── config/                    # SwaggerConfig
 │       ├── exception/                 # GlobalExceptionHandler, ErrorResponse
-│       └── resources/db/migration/    # 6 migraciones Flyway (V1–V6)
+│       └── resources/db/migration/    # 9 migraciones Flyway (V1–V9)
 │
 ├── ms-academic/                       # Cursos, evaluaciones, notas (puerto 8082)
 │   ├── pom.xml, Dockerfile, mvnw
@@ -111,7 +115,8 @@ ClassFlow-Back/
 │       ├── repository/                # 4 repositorios
 │       ├── entity/                    # Course, Evaluation, Grade, Subject
 │       ├── dto/                       # CourseDTO, EvaluationDTO, GradeDTO, SubjectDTO
-│       ├── config/                    # SwaggerConfig
+│       ├── event/, messaging/         # GradeEvent y su productor Kafka
+│       ├── config/                    # SwaggerConfig, KafkaProducerConfig
 │       ├── security/                  # JwtAuthenticationFilter, SecurityConfig
 │       └── exception/                 # GlobalExceptionHandler, ErrorResponse
 │
@@ -124,7 +129,8 @@ ClassFlow-Back/
 │       ├── repository/                # 2 repositorios
 │       ├── entity/                    # Attendance, Annotation
 │       ├── dto/                       # AttendanceDTO, AnnotationDTO, etc.
-│       ├── config/                    # SwaggerConfig
+│       ├── event/, messaging/         # AttendanceEvent y su productor Kafka
+│       ├── config/                    # SwaggerConfig, KafkaProducerConfig
 │       ├── security/                  # JwtAuthenticationFilter, SecurityConfig
 │       └── exception/                 # GlobalExceptionHandler, ErrorResponse
 │
@@ -132,12 +138,13 @@ ClassFlow-Back/
 │   ├── pom.xml, Dockerfile, mvnw
 │   └── src/main/java/com/ohiggins/classflow/message/
 │       ├── MessageServiceApplication.java
-│       ├── controller/                # MessageController, AnnouncementController
-│       ├── service/                   # MessageService, AnnouncementService
+│       ├── controller/                # MessageController, AnnouncementController, RabbitMqAdminController
+│       ├── service/                   # MessageService, AnnouncementService, RabbitMessageProducer, RabbitAdminService
 │       ├── repository/                # 2 repositorios
 │       ├── entity/                    # Message, Announcement
 │       ├── dto/                       # MessageDTO, AnnouncementDTO, etc.
-│       ├── config/                    # SwaggerConfig
+│       ├── event/                     # Eventos RabbitMQ (mensaje creado, anuncio, mensaje leído)
+│       ├── config/                    # SwaggerConfig, RabbitMqConfig (3 colas + DLQ), RabbitMqProperties
 │       ├── security/                  # JwtAuthenticationFilter, SecurityConfig
 │       └── exception/                 # GlobalExceptionHandler, ErrorResponse
 │
@@ -146,16 +153,29 @@ ClassFlow-Back/
 │   └── src/main/java/com/ohiggins/classflow/notification/
 │       ├── NotificationServiceApplication.java
 │       ├── controller/                # NotificationController
-│       ├── service/                   # NotificationService, EmailService
+│       ├── service/                   # NotificationService, EmailService, AcademicEventNotificationService
 │       ├── repository/                # NotificationRepository
 │       ├── entity/                    # Notification
 │       ├── dto/                       # EmailRequestDTO, AlertRequestDTO, etc.
 │       ├── enums/                     # NotificationType
-│       ├── config/                    # SwaggerConfig
+│       ├── event/                     # RabbitNotificationListener (3 colas, ACK manual)
+│       ├── kafka/                     # AcademicEventsKafkaListener (grupo classflow-notification)
+│       ├── config/                    # SwaggerConfig, RabbitMqConfig, KafkaConsumerConfig
 │       ├── security/                  # JwtAuthenticationFilter, SecurityConfig
 │       └── exception/                 # GlobalExceptionHandler, ErrorResponse
 │
-└── k8s/                               # Manifiestos de Kubernetes
+├── ms-analytics/                      # Analítica en streaming (puerto 8087)
+│   └── src/main/java/com/ohiggins/classflow/analytics/
+│       ├── kafka/                     # AnalyticsKafkaListener (grupo classflow-analytics)
+│       ├── service/                   # AcademicAnalyticsService (proyección en memoria)
+│       └── controller/                # AnalyticsController (/api/analytics)
+│
+├── ms-kafka-admin/                    # Administración de Kafka (puerto 8088)
+│   └── src/main/java/com/ohiggins/classflow/kafkaadmin/
+│       ├── service/                   # KafkaAdminService (AdminClient)
+│       └── controller/                # KafkaAdminController (/api/kafka)
+│
+└── k8s/                               # Manifiestos de Kubernetes (sin ms-analytics ni ms-kafka-admin)
     ├── namespace.yml, secret.yml, configmap.yml
     ├── api-gateway.yml, bff.yml, frontend.yml
     ├── ms-*.yml                       # Un deployment por microservicio
@@ -180,12 +200,12 @@ Obtener el código
 
 **Opción 1: Clonar desde GitHub**
 ```bash
-git clone https://github.com/theseventhshadow/ClassFlow-Back.git
-cd ClassFlow-Back
+git clone https://github.com/Ereneus/ClassFlowBack.git
+cd ClassFlowBack
 ```
 
 **Opción 2: Descargar como ZIP**
-1. Ve a https://github.com/theseventhshadow/ClassFlow-Back
+1. Ve a https://github.com/Ereneus/ClassFlowBack
 2. Haz clic en el botón verde "Code"
 3. Selecciona "Download ZIP"
 4. Extrae el archivo en tu directorio de trabajo
@@ -401,7 +421,7 @@ Pruebas
 
 Consideraciones de seguridad y configuración
 -------------------------------------------
-- `ms-auth` usa JWT (clave en `application.yml` para desarrollo).
+- Con el perfil `entra` (el predeterminado) los tokens los emite Microsoft Entra ID. El JWT propio de `ms-auth` solo se usa en el perfil `local`; su clave viene de `JWT_SECRET` en `.env` y el servicio no arranca sin ella.
 - `ms-notification` incluye parámetros SMTP de ejemplo en `application.properties` — no dejar credenciales en claro.
 - Glitchtip (http://localhost:8000) es un servicio de error tracking self-hospedado compatible con Sentry. La primera vez que accedas debes crear una cuenta, organización y proyecto, y copiar el DSN generado a `SENTRY_DSN` en `.env`.
 
@@ -469,7 +489,7 @@ curl -X POST http://localhost:8085/api/notifications/email \
 
 Notas sobre perfiles y configuración
 -----------------------------------
-- Para ejecución dentro de Docker, los servicios usan `SPRING_PROFILES_ACTIVE=docker` (configuración en `application-docker.yml`).
+- Para ejecución dentro de Docker, los servicios usan el perfil `docker` (configuración en `application-docker.yml`); `api-gateway`, `bff` y `ms-auth` usan además `entra` (`docker,entra`).
 - No commits de secretos: sustituir `JWT_SECRET` y credenciales SMTP por variables de entorno o usar un vault.
 
 
