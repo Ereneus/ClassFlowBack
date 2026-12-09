@@ -3,6 +3,7 @@ package com.ohiggins.classflow.message.service;
 import com.ohiggins.classflow.message.dto.AnnouncementDTO;
 import com.ohiggins.classflow.message.dto.AnnouncementRequestDTO;
 import com.ohiggins.classflow.message.entity.Announcement;
+import com.ohiggins.classflow.message.event.RabbitAnnouncementEvent;
 import com.ohiggins.classflow.message.exception.ResourceNotFoundException;
 import com.ohiggins.classflow.message.repository.AnnouncementRepository;
 import lombok.RequiredArgsConstructor;
@@ -19,7 +20,8 @@ import java.util.stream.Collectors;
 public class AnnouncementService {
     
     private final AnnouncementRepository announcementRepository;
-    
+    private final RabbitMessageProducer rabbitMessageProducer;
+
     /**
      * Obtiene todos los anuncios.
      *
@@ -70,6 +72,13 @@ public class AnnouncementService {
         announcement.setActive(true);
         
         Announcement saved = announcementRepository.save(announcement);
+        rabbitMessageProducer.publishAnnouncementPublished(new RabbitAnnouncementEvent(
+                saved.getId(),
+                saved.getSenderId(),
+                saved.getCourseId(),
+                saved.getTitle(),
+                saved.getContent()
+        ));
         return convertToDTO(saved);
     }
     

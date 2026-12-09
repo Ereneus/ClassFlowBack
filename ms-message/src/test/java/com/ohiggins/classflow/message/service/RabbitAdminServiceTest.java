@@ -21,8 +21,11 @@ import static org.mockito.Mockito.verifyNoInteractions;
 class RabbitAdminServiceTest {
 
 	private static final RabbitMqProperties PROPS = new RabbitMqProperties(
-			"classflow.events", "classflow.messages.created", "message.created",
-			"classflow.dlx", "classflow.messages.dlq");
+			"classflow.events", "classflow.direct",
+			"classflow.messages.created", "message.created",
+			"classflow.announcements.published", "announcement.published", "announcement.*",
+			"classflow.messages.read", "message.read",
+			"classflow.dlx", "classflow.messages.dlq", "classflow.announcements.dlq", "classflow.messages.read.dlq");
 
 	@Mock
 	private AmqpAdmin amqpAdmin;
@@ -59,6 +62,18 @@ class RabbitAdminServiceTest {
 	@Test
 	void reservedQueueCannotBeDeleted() {
 		assertThatThrownBy(() -> service.deleteQueue("classflow.messages.created"))
+				.isInstanceOf(ReservedRabbitResourceException.class);
+
+		verifyNoInteractions(amqpAdmin);
+	}
+
+	@Test
+	void newQueuesAndDirectExchangeAreReserved() {
+		assertThatThrownBy(() -> service.deleteQueue("classflow.announcements.dlq"))
+				.isInstanceOf(ReservedRabbitResourceException.class);
+		assertThatThrownBy(() -> service.deleteQueue("classflow.messages.read"))
+				.isInstanceOf(ReservedRabbitResourceException.class);
+		assertThatThrownBy(() -> service.deleteExchange("classflow.direct"))
 				.isInstanceOf(ReservedRabbitResourceException.class);
 
 		verifyNoInteractions(amqpAdmin);

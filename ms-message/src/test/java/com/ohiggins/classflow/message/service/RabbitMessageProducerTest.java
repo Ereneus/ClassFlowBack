@@ -1,7 +1,9 @@
 package com.ohiggins.classflow.message.service;
 
 import com.ohiggins.classflow.message.config.RabbitMqProperties;
+import com.ohiggins.classflow.message.event.RabbitAnnouncementEvent;
 import com.ohiggins.classflow.message.event.RabbitMessageEvent;
+import com.ohiggins.classflow.message.event.RabbitMessageReadEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,8 +22,11 @@ import static org.mockito.Mockito.verify;
 class RabbitMessageProducerTest {
 
 	private static final RabbitMqProperties PROPS = new RabbitMqProperties(
-			"classflow.events", "classflow.messages.created", "message.created",
-			"classflow.dlx", "classflow.messages.dlq");
+			"classflow.events", "classflow.direct",
+			"classflow.messages.created", "message.created",
+			"classflow.announcements.published", "announcement.published", "announcement.*",
+			"classflow.messages.read", "message.read",
+			"classflow.dlx", "classflow.messages.dlq", "classflow.announcements.dlq", "classflow.messages.read.dlq");
 
 	@Mock
 	private RabbitTemplate rabbitTemplate;
@@ -48,5 +53,23 @@ class RabbitMessageProducerTest {
 				.when(rabbitTemplate).convertAndSend("classflow.events", "message.created", event);
 
 		assertThatCode(() -> producer.publishMessageCreated(event)).doesNotThrowAnyException();
+	}
+
+	@Test
+	void publishAnnouncementSendsToTopicExchangeWithAnnouncementKey() {
+		RabbitAnnouncementEvent announcement = new RabbitAnnouncementEvent(5L, 40L, 30L, "Title", "Content");
+
+		producer.publishAnnouncementPublished(announcement);
+
+		verify(rabbitTemplate).convertAndSend("classflow.events", "announcement.published", announcement);
+	}
+
+	@Test
+	void publishMessageReadSendsToDirectExchange() {
+		RabbitMessageReadEvent read = new RabbitMessageReadEvent(1L, 10L, 20L, "Subject");
+
+		producer.publishMessageRead(read);
+
+		verify(rabbitTemplate).convertAndSend("classflow.direct", "message.read", read);
 	}
 }

@@ -6,7 +6,11 @@ Proyecto backend compuesto por microservicios Spring Boot para gestionar funcion
 
 Frontend
 --------
-La SPA React/Vite (integrada con Microsoft Entra ID mediante MSAL) vive en un repositorio aparte y se despliega por separado (en otra instancia). `docker-compose.yml` solo levanta el backend. El frontend debe compilarse con `VITE_API_BASE_URL` apuntando al API Gateway de este backend (`http://IP_O_DOMINIO_BACKEND:8080/api`).
+La SPA React/Vite (integrada con Microsoft Entra ID mediante MSAL) vive en un repositorio aparte y se despliega por separado (en otra instancia). `docker-compose.yml` solo levanta el backend. En producción el frontend se compila con `VITE_API_BASE_URL` apuntando al API Manager (`https://<api-id>.execute-api.<region>.amazonaws.com/api`); en desarrollo, al API Gateway Spring (`http://localhost:8080/api`).
+
+API Manager (AWS API Gateway)
+-----------------------------
+La puerta pública del backend es un AWS API Gateway HTTP API con JWT Authorizer de Microsoft Entra ID, delante del API Gateway Spring. Se crea con [scripts/aws-api-gateway.ps1](scripts/aws-api-gateway.ps1); la configuración y el guion de demostración están en [docs/API-MANAGER-AWS.md](docs/API-MANAGER-AWS.md).
 
 Informe EP3
 -----------
@@ -221,18 +225,26 @@ RabbitMQ
 --------
 - El cluster de 2 nodos (`rabbitmq-1`, `rabbitmq-2`, la base de la EP2) está en el repositorio [ClassFlowRabbitMQ](https://github.com/Ereneus/ClassFlowRabbitMQ), junto con su configuración, paneles de administración y pruebas.
 - `ms-message` y `ms-notification` reciben los 2 nodos en `RABBITMQ_URL` (separados por coma), eligen uno al azar (`address-shuffle-mode=random`) y reconectan al otro si se cae. `RABBITMQ_USER` y `RABBITMQ_PASSWORD` del `.env` deben coincidir con los de ClassFlowRabbitMQ.
-- `ms-message` publica los eventos de mensajes creados. `ms-notification` consume esos eventos y crea alertas.
-- Si RabbitMQ no está disponible, el mensaje se guarda igual y el error de publicación queda en el log de `ms-message` (el evento no se reintenta).
-- Ambos servicios declaran el exchange, las colas y los bindings, así que pueden arrancar en cualquier orden.
+- Topología: dos exchanges de trabajo (uno **topic** y uno **direct**) y tres colas, cada una con su DLQ propia:
+
+  | Exchange (tipo) | Routing / binding key | Cola | DLQ | Publica | Consume |
+  |---|---|---|---|---|---|
+  | `classflow.events` (topic) | `message.created` | `classflow.messages.created` | `classflow.messages.dlq` | `MessageService.send` | Avisa al destinatario del mensaje nuevo |
+  | `classflow.events` (topic) | publica `announcement.published`, enlaza `announcement.*` | `classflow.announcements.published` | `classflow.announcements.dlq` | `AnnouncementService.create` | Notificación del anuncio (del curso o general) |
+  | `classflow.direct` (direct) | `message.read` | `classflow.messages.read` | `classflow.messages.read.dlq` | `MessageService.markAsRead` (solo la primera lectura) | Avisa al remitente que su mensaje fue leído |
+
+  Las tres colas tienen `x-dead-letter-exchange=classflow.dlx` (topic) y como `x-dead-letter-routing-key` el nombre de su DLQ, así cada flujo tiene su propia carta muerta.
+- Si RabbitMQ no está disponible, el dato se guarda igual y el error de publicación queda en el log de `ms-message` (el evento no se reintenta).
+- Ambos servicios declaran la misma topología (`RabbitMqConfig`, un bean `Declarables`), así que pueden arrancar en cualquier orden.
 - Los nombres de exchanges, colas y routing keys están centralizados en `application.properties` (`classflow.rabbitmq.*`) y se leen con `RabbitMqProperties` en ambos servicios.
-- `ms-notification` confirma cada mensaje de forma manual (`acknowledge-mode=manual`): `basicAck` si se procesa bien; `basicNack` sin reencolar si el evento es inválido; un error al procesar se reencola una vez y, si vuelve a fallar, se rechaza. Los mensajes rechazados pasan por `classflow.dlx` a la DLQ `classflow.messages.dlq`, donde quedan para revisarlos desde el panel de RabbitMQ.
+- `ms-notification` confirma cada mensaje de forma manual (`acknowledge-mode=manual`): `basicAck` si se procesa bien; `basicNack` sin reencolar si el evento es inválido; un error al procesar se reencola una vez y, si vuelve a fallar, se rechaza. Las tres colas siguen la misma política. Los mensajes rechazados pasan por `classflow.dlx` a la DLQ de su cola, donde quedan para revisarlos desde el panel de RabbitMQ.
 - La administración AMQP está encapsulada en `RabbitAdminService`; `RabbitMqAdminController` solo valida los parámetros (Bean Validation) y delega.
 - Los administradores pueden administrar AMQP (también a través del gateway) mediante:
   - `POST/DELETE /api/rabbitmq/queues/{name}` (`?durable=true|false`)
   - `POST/DELETE /api/rabbitmq/exchanges/{name}` (`?type=topic|direct|fanout|headers&durable=true|false`)
   - `POST/DELETE /api/rabbitmq/bindings/{exchange}/{queue}` (`?routingKey=...`)
 
-  Los nombres admiten letras, números y `. _ : -`. Los recursos de ClassFlow (`classflow.events`, `classflow.dlx`, `classflow.messages.created`, `classflow.messages.dlq`) están reservados y responden 409; sí se puede enlazar una cola propia a `classflow.events`. Si el broker no responde se devuelve 503.
+  Los nombres admiten letras, números y `. _ : -`. Los recursos de ClassFlow (los exchanges `classflow.events`, `classflow.direct` y `classflow.dlx`, las tres colas y sus tres DLQ) están reservados y responden 409; sí se puede enlazar una cola propia a `classflow.events`. Si el broker no responde se devuelve 503.
 - Para Kubernetes, crear el secreto una sola vez (no está en `k8s/secret.yml` para que `kubectl apply` no sobrescriba la URL real):
 
   ```bash

@@ -4,6 +4,7 @@ import com.ohiggins.classflow.message.dto.MessageDTO;
 import com.ohiggins.classflow.message.dto.MessageRequestDTO;
 import com.ohiggins.classflow.message.entity.Message;
 import com.ohiggins.classflow.message.event.RabbitMessageEvent;
+import com.ohiggins.classflow.message.event.RabbitMessageReadEvent;
 import com.ohiggins.classflow.message.repository.MessageRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -120,6 +121,18 @@ class MessageServiceTest {
 
 		assertThat(result.getRead()).isTrue();
 		verify(messageRepository).save(unread);
+		verify(rabbitMessageProducer).publishMessageRead(new RabbitMessageReadEvent(1L, 10L, 20L, "Subject"));
+	}
+
+	@Test
+	void markAsReadOfAlreadyReadMessageDoesNotNotifyAgain() {
+		Message read = new Message(1L, 10L, 20L, "Subject", "Body", true, LocalDateTime.of(2026, 5, 15, 10, 0));
+		when(messageRepository.findById(1L)).thenReturn(Optional.of(read));
+		when(messageRepository.save(any(Message.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+		messageService.markAsRead(1L);
+
+		verify(rabbitMessageProducer, never()).publishMessageRead(any());
 	}
 
 	@Test

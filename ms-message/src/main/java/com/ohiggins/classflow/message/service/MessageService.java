@@ -4,6 +4,7 @@ import com.ohiggins.classflow.message.dto.MessageDTO;
 import com.ohiggins.classflow.message.dto.MessageRequestDTO;
 import com.ohiggins.classflow.message.entity.Message;
 import com.ohiggins.classflow.message.event.RabbitMessageEvent;
+import com.ohiggins.classflow.message.event.RabbitMessageReadEvent;
 import com.ohiggins.classflow.message.exception.ResourceNotFoundException;
 import com.ohiggins.classflow.message.repository.MessageRepository;
 import lombok.RequiredArgsConstructor;
@@ -116,8 +117,18 @@ public class MessageService {
     public MessageDTO markAsRead(Long id) {
         Message message = messageRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Message not found"));
+        boolean wasUnread = !Boolean.TRUE.equals(message.getRead());
         message.setRead(true);
         Message updated = messageRepository.save(message);
+        // Solo la primera lectura avisa al remitente; volver a marcarlo no repite el aviso.
+        if (wasUnread) {
+            rabbitMessageProducer.publishMessageRead(new RabbitMessageReadEvent(
+                    updated.getId(),
+                    updated.getSenderId(),
+                    updated.getReceiverId(),
+                    updated.getSubject()
+            ));
+        }
         return convertToDTO(updated);
     }
     

@@ -3,6 +3,7 @@ package com.ohiggins.classflow.message.service;
 import com.ohiggins.classflow.message.dto.AnnouncementDTO;
 import com.ohiggins.classflow.message.dto.AnnouncementRequestDTO;
 import com.ohiggins.classflow.message.entity.Announcement;
+import com.ohiggins.classflow.message.event.RabbitAnnouncementEvent;
 import com.ohiggins.classflow.message.repository.AnnouncementRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,9 @@ class AnnouncementServiceTest {
 
 	@Mock
 	private AnnouncementRepository announcementRepository;
+
+	@Mock
+	private RabbitMessageProducer rabbitMessageProducer;
 
 	@InjectMocks
 	private AnnouncementService announcementService;
@@ -91,6 +95,8 @@ class AnnouncementServiceTest {
 		assertThat(saved.getPublishedAt()).isNotNull();
 		assertThat(saved.getActive()).isTrue();
 		assertThat(result.getTitle()).isEqualTo("Title");
+		verify(rabbitMessageProducer).publishAnnouncementPublished(
+				new RabbitAnnouncementEvent(null, 40L, 30L, "Title", "Content"));
 	}
 
 	@Test
